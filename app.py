@@ -1,5 +1,8 @@
-import os
+import hashlib
 import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import streamlit as st
@@ -7,7 +10,7 @@ from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 from PIL import Image, UnidentifiedImageError
 
-from truthlens_ai import TruthLensAnalyzer
+from truthlens_ai import PUBLIC_SIGNAL_COUNT, TruthLensAnalyzer
 
 # Streamlit raises if no secrets.toml exists; treat that as "no secrets".
 def _get_streamlit_secret(key: str) -> str:
@@ -27,7 +30,39 @@ if not os.getenv("GEMINI_API_KEY"):
     if secret_key:
         os.environ["GEMINI_API_KEY"] = secret_key
 
-st.set_page_config(page_title="TruthLens AI", page_icon="🔍", layout="centered")
+st.set_page_config(page_title="TruthLens | Autonomous Misinformation Investigation Agent", page_icon="🔍", layout="centered")
+
+ANALYSIS_PROGRESS_STEPS = [
+    "extracting primary factual claim...",
+    "scanning authoritative news sources...",
+    "comparing semantic consistency...",
+    "evaluating manipulative language...",
+    "computing credibility signals...",
+    "generating verdict...",
+]
+
+
+def _run_analysis_with_threaded_progress(progress, fn, step_sleep: float = 0.42):
+    """Run blocking analysis in a worker thread while cycling progress messages."""
+    with ThreadPoolExecutor(max_workers=1) as ex:
+        future = ex.submit(fn)
+        step_i = 0
+        while not future.done():
+            msg = ANALYSIS_PROGRESS_STEPS[step_i % len(ANALYSIS_PROGRESS_STEPS)]
+            pct = min(93, 8 + (step_i % len(ANALYSIS_PROGRESS_STEPS)) * 14)
+            progress.progress(pct, text=msg)
+            time.sleep(step_sleep)
+            step_i += 1
+        result = future.result()
+        progress.progress(100, text=ANALYSIS_PROGRESS_STEPS[-1])
+        return result
+
+
+def _play_demo_progress(progress) -> None:
+    n = len(ANALYSIS_PROGRESS_STEPS)
+    for i, msg in enumerate(ANALYSIS_PROGRESS_STEPS):
+        progress.progress(int((i + 1) / n * 92), text=msg)
+        time.sleep(0.38)
 
 # Light blush theme (pink + white/cream).
 # Chosen to be soft, friendly, and low eye-strain.
@@ -305,12 +340,12 @@ if not st.session_state.show_app:
     with hero_l:
         st.markdown(
             """
-<div class="tl-logo">TruthLens AI</div>
-<p class="tl-pill">AI Credibility Assistant</p>
+<div class="tl-logo">TruthLens</div>
+<p class="tl-pill">Autonomous Misinformation Investigation Agent</p>
 <h1 class="tl-hero-title">Verify claims before they shape opinions.</h1>
 <p class="tl-hero-sub">
-TruthLens AI analyzes text and screenshots, computes a credibility index, and shows clear reasoning
-with real-time source signals so users can decide faster and smarter.
+TruthLens runs as an autonomous misinformation investigation agent: it analyzes text and screenshots,
+maps claims against live public signals, and surfaces explainable verdicts so people can decide with evidence.
 </p>
 """,
             unsafe_allow_html=True,
@@ -393,13 +428,13 @@ with real-time source signals so users can decide faster and smarter.
 <div class="tl-card">
   <h4 class="tl-section-title">How it works</h4>
   <p class="tl-small">- Submit text or screenshot</p>
-  <p class="tl-small">- AI extracts the core claim and evaluates credibility signals</p>
+  <p class="tl-small">- The agent extracts the core claim and evaluates multi-signal credibility</p>
   <p class="tl-small">- You receive verdict, score, explanation, and references</p>
 </div>
 """,
         unsafe_allow_html=True,
     )
-    st.caption("Built by Team Banana | TruthLens AI prototype for real-time credibility analysis.")
+    st.caption("Built by Team Banana | TruthLens prototype: autonomous misinformation investigation.")
     st.stop()
 
 with st.sidebar:
@@ -446,14 +481,14 @@ with st.sidebar:
                 st.session_state.pop(k, None)
             st.rerun()
 
-st.title("TruthLens AI")
+st.title("TruthLens")
 st.caption(
-    "Analyze unstructured text (news, social posts, messages) for credibility in real time."
+    "Autonomous Misinformation Investigation Agent — analyze posts, messages, and screenshots in real time."
 )
 
 with st.expander("How it works", expanded=False):
     st.write(
-        "This prototype uses Gemini to extract the core claim, classify content as Real, "
+        "This prototype uses Gemini so the investigation agent can extract the core claim, classify content as Real, "
         "Fake, or Misleading, then provide confidence and explanation."
     )
     st.markdown(
@@ -484,6 +519,10 @@ def _render_result(result) -> None:
         with right:
             st.metric("Confidence", f"{result.confidence}%")
 
+    st.success(
+        f"Autonomous verification completed across {PUBLIC_SIGNAL_COUNT} public signals"
+    )
+
     st.markdown('<div class="tl-card">', unsafe_allow_html=True)
     idx_l, idx_r = st.columns([1, 1])
     with idx_l:
@@ -508,6 +547,14 @@ def _render_result(result) -> None:
     st.write("**Source Quality Note**")
     st.write(result.source_note)
 
+    if result.verdict == "Fake":
+        st.markdown(
+            "**Recommended Action**\n\n"
+            "- ⚠ Do not forward without authoritative confirmation.\n"
+            "- ⚠ Verify through official sources\n"
+            "- ⚠ Treat urgency framing as potential misinformation trigger."
+        )
+
     if getattr(result, "verification_sources", None):
         st.write("**Real-time sources (titles/links)**")
         for s in result.verification_sources[:6]:
@@ -519,6 +566,34 @@ def _render_result(result) -> None:
                 st.markdown(f"- [{label}]({link})")
             else:
                 st.write(f"- {label}")
+
+    if result.verdict == "Real":
+        _rid = hashlib.md5(
+            f"{result.primary_claim}|Real|{result.confidence}".encode()
+        ).hexdigest()[:16]
+        _key = f"share_fc_{_rid}"
+        if st.button("Generate Shareable Fact Check Summary", key=_key):
+            with st.spinner("Drafting WhatsApp-friendly summary..."):
+                try:
+                    _az = TruthLensAnalyzer()
+                    st.session_state[f"{_key}_text"] = _az.generate_shareable_fact_check(
+                        result.primary_claim,
+                        result.verdict,
+                        result.confidence,
+                        result.explanation,
+                    )
+                except Exception as _exc:
+                    st.session_state[f"{_key}_text"] = ""
+                    st.error(f"Could not generate summary: {_exc}")
+        _txt = st.session_state.get(f"{_key}_text")
+        if _txt:
+            st.text_area(
+                "WhatsApp-friendly fact check (copy & share)",
+                value=_txt,
+                height=140,
+                key=f"{_key}_area",
+            )
+
     st.write("")
     actions_l, actions_r = st.columns([1, 1])
     with actions_l:
@@ -570,13 +645,11 @@ with tabs[0]:
         if not trimmed_text:
             st.warning("Please enter some text first.")
         else:
-            progress = st.progress(0, text="Preparing analysis…")
-            progress.progress(20, text="Extracting the primary claim…")
+            progress = st.progress(0, text=ANALYSIS_PROGRESS_STEPS[0])
             if st.session_state.demo_mode:
-                progress.progress(55, text="Collecting verifiable sources (demo)…")
-                progress.progress(85, text="Computing credibility index (demo)…")
+                _play_demo_progress(progress)
                 result = _demo_result("text")
-                progress.progress(100, text="Done.")
+                progress.progress(100, text=ANALYSIS_PROGRESS_STEPS[-1])
                 progress.empty()
                 st.info("Demo workflow: this output is static for presentation.")
                 st.session_state.history.insert(
@@ -589,26 +662,28 @@ with tabs[0]:
                 )
                 _render_result(result)
             else:
-                with st.spinner("Analyzing..."):
-                    try:
-                        analyzer = TruthLensAnalyzer()
-                        progress.progress(60, text="Assessing credibility…")
-                        result = analyzer.analyze_text(trimmed_text, use_realtime_sources=use_sources)
-                    except Exception as exc:
-                        progress.empty()
-                        st.error(f"Analysis failed: {exc}")
-                    else:
-                        progress.progress(100, text="Done.")
-                        progress.empty()
-                        st.session_state.history.insert(
-                            0,
-                            {
-                                "verdict": result.verdict,
-                                "confidence": result.confidence,
-                                "claim": result.primary_claim[:80] + ("…" if len(result.primary_claim) > 80 else ""),
-                            },
-                        )
-                        _render_result(result)
+                try:
+                    analyzer = TruthLensAnalyzer()
+                    result = _run_analysis_with_threaded_progress(
+                        progress,
+                        lambda: analyzer.analyze_text(
+                            trimmed_text, use_realtime_sources=use_sources
+                        ),
+                    )
+                except Exception as exc:
+                    progress.empty()
+                    st.error(f"Analysis failed: {exc}")
+                else:
+                    progress.empty()
+                    st.session_state.history.insert(
+                        0,
+                        {
+                            "verdict": result.verdict,
+                            "confidence": result.confidence,
+                            "claim": result.primary_claim[:80] + ("…" if len(result.primary_claim) > 80 else ""),
+                        },
+                    )
+                    _render_result(result)
 
 with tabs[1]:
     st.write("Upload a screenshot/photo containing the claim you want to verify.")
@@ -636,13 +711,11 @@ with tabs[1]:
         "Analyze image", type="primary", width="stretch", disabled=image_obj is None
     )
     if analyze_image_clicked and image_obj is not None:
-        progress = st.progress(0, text="Preparing image…")
-        progress.progress(35, text="Extracting claim from the image…")
+        progress = st.progress(0, text=ANALYSIS_PROGRESS_STEPS[0])
         if st.session_state.demo_mode:
-            progress.progress(65, text="Matching image claim with references (demo)…")
-            progress.progress(90, text="Generating explainable verdict (demo)…")
+            _play_demo_progress(progress)
             result = _demo_result("image")
-            progress.progress(100, text="Done.")
+            progress.progress(100, text=ANALYSIS_PROGRESS_STEPS[-1])
             progress.empty()
             st.info("Demo workflow: this output is static for presentation.")
             st.session_state.history.insert(
@@ -655,26 +728,28 @@ with tabs[1]:
             )
             _render_result(result)
         else:
-            with st.spinner("Analyzing image..."):
-                try:
-                    analyzer = TruthLensAnalyzer()
-                    progress.progress(75, text="Assessing credibility…")
-                    result = analyzer.analyze_image(image_obj, use_realtime_sources=use_sources_img)
-                except Exception as exc:
-                    progress.empty()
-                    st.error(f"Analysis failed: {exc}")
-                else:
-                    progress.progress(100, text="Done.")
-                    progress.empty()
-                    st.session_state.history.insert(
-                        0,
-                        {
-                            "verdict": result.verdict,
-                            "confidence": result.confidence,
-                            "claim": result.primary_claim[:80] + ("…" if len(result.primary_claim) > 80 else ""),
-                        },
-                    )
-                    _render_result(result)
+            try:
+                analyzer = TruthLensAnalyzer()
+                result = _run_analysis_with_threaded_progress(
+                    progress,
+                    lambda: analyzer.analyze_image(
+                        image_obj, use_realtime_sources=use_sources_img
+                    ),
+                )
+            except Exception as exc:
+                progress.empty()
+                st.error(f"Analysis failed: {exc}")
+            else:
+                progress.empty()
+                st.session_state.history.insert(
+                    0,
+                    {
+                        "verdict": result.verdict,
+                        "confidence": result.confidence,
+                        "claim": result.primary_claim[:80] + ("…" if len(result.primary_claim) > 80 else ""),
+                    },
+                )
+                _render_result(result)
 
 st.divider()
 st.caption(

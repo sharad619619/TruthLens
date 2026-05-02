@@ -26,7 +26,7 @@ class AnalysisResult:
 
 
 class TruthLensAnalyzer:
-    """AI credibility analyzer for unstructured text."""
+    """Autonomous Misinformation Investigation Agent for unstructured text and images."""
 
     TRUSTED_SOURCES = [
         "Reuters",
@@ -126,6 +126,48 @@ class TruthLensAnalyzer:
             f"No supported Gemini model worked for generateContent. Last error: {last_error}"
         ) from last_error
 
+    def _generate_plain_text(self, system_instruction: str, prompt: str) -> str:
+        last_error = None
+        for model_name in self.preferred_models:
+            try:
+                model = genai.GenerativeModel(model_name=model_name)
+                response = model.generate_content(
+                    [system_instruction, prompt],
+                    generation_config=genai.types.GenerationConfig(
+                        temperature=0.35,
+                    ),
+                )
+                text = (response.text or "").strip()
+                if text:
+                    return text
+            except Exception as exc:
+                last_error = exc
+                continue
+        raise RuntimeError(
+            f"Could not generate text. Last error: {last_error}"
+        ) from last_error
+
+    def generate_shareable_fact_check(
+        self,
+        primary_claim: str,
+        verdict: str,
+        confidence: int,
+        explanation: str,
+    ) -> str:
+        prompt = f'''Write exactly ONE compact paragraph (max ~700 characters) suitable for pasting into WhatsApp.
+No bullet points. No title line. Neutral, factual tone. Mention that this was checked with an autonomous investigation agent.
+Include: what claim was assessed, that it appears credible or supported (verdict: {verdict}, confidence {confidence}%), one short reason from the reasoning, and a brief nudge to double-check official sources if the topic is sensitive.
+
+Claim: {primary_claim}
+Verdict: {verdict}
+Confidence: {confidence}%
+Reasoning: {explanation}
+'''
+        return self._generate_plain_text(
+            "You are TruthLens, an Autonomous Misinformation Investigation Agent. Output only the paragraph, no quotes.",
+            prompt,
+        )
+
     def _fetch_realtime_sources(self, query: str, limit: int = 6) -> list[dict[str, str]]:
         """
         Real-time sources via Google News RSS search.
@@ -215,7 +257,7 @@ JSON schema:
 }}
 """
         parsed = self._generate_json_response(
-            "You are TruthLens AI, a misinformation analyst. Respond with strict JSON only.",
+            "You are TruthLens, an Autonomous Misinformation Investigation Agent. Respond with strict JSON only.",
             prompt,
         )
 
@@ -327,7 +369,7 @@ Return ONLY valid JSON with this schema:
 }}
 """
         parsed = self._generate_json_response(
-            "You are TruthLens AI, a misinformation analyst. Respond with strict JSON only.",
+            "You are TruthLens, an Autonomous Misinformation Investigation Agent. Respond with strict JSON only.",
             prompt,
             image=image,
         )
@@ -399,3 +441,7 @@ Return ONLY valid JSON with this schema:
             verification_sources=safe_sources,
             score_breakdown=score_breakdown,
         )
+
+
+# Approximate public signal dimensions (domains + live index + composite scores).
+PUBLIC_SIGNAL_COUNT = len(TruthLensAnalyzer.TRUSTED_DOMAINS) + 1

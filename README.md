@@ -1,6 +1,6 @@
-# TruthLens AI (Prototype)
+# TruthLens (Prototype)
 
-TruthLens AI is a Streamlit-based AI tool that evaluates credibility of unstructured text (news, social posts, messages) in real time.
+TruthLens is a Streamlit-based **Autonomous Misinformation Investigation Agent** that evaluates unstructured text (news, social posts, messages) in real time.
 
 It returns:
 - Verdict: `Real`, `Fake`, or `Misleading`
