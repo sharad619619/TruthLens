@@ -1,12 +1,17 @@
+import ast
+import base64
+import io
 import json
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote_plus
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
-import google.generativeai as genai
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_google_genai import ChatGoogleGenerativeAI
 from PIL import Image
 
 
@@ -79,7 +84,7 @@ class TruthLensAnalyzer:
                 "GEMINI_API_KEY contains whitespace. Remove spaces/newlines from the value in `.env`."
             )
 
-        genai.configure(api_key=api_key)
+        self.api_key = api_key
         self.preferred_models = [
             model,
             "gemini-2.0-flash",
@@ -87,34 +92,70 @@ class TruthLensAnalyzer:
             "gemini-flash-latest",
         ]
 
+    def _image_to_data_url(self, image: Image.Image) -> str:
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{b64}"
+
+    def _parse_json_safely(self, text: str) -> dict:
+        cleaned = text.strip()
+        cleaned = cleaned.removeprefix("```json").removesuffix("```").strip()
+        # Keep the main JSON object if the model wraps extra commentary.
+        if "{" in cleaned and "}" in cleaned:
+            cleaned = cleaned[cleaned.find("{"): cleaned.rfind("}") + 1]
+        try:
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+        # Fallback for Python-dict style output with single quotes.
+        try:
+            parsed = ast.literal_eval(cleaned)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+        # Last attempt: normalize simple single-quoted keys/values.
+        normalized = re.sub(r"'([^']+)'\s*:", r'"\1":', cleaned)
+        normalized = re.sub(r":\s*'([^']*)'", r': "\1"', normalized)
+        parsed = json.loads(normalized)
+        if not isinstance(parsed, dict):
+            raise ValueError("Model output is not a JSON object")
+        return parsed
+
     def _generate_json_response(
         self, system_instruction: str, prompt: str, image: Image.Image | None = None
     ) -> dict:
         last_error = None
         for model_name in self.preferred_models:
             try:
-                model = genai.GenerativeModel(model_name=model_name)
-                parts: list[object] = [system_instruction, prompt]
+                llm = ChatGoogleGenerativeAI(
+                    model=model_name,
+                    google_api_key=self.api_key,
+                    temperature=0.2,
+                )
+                content: list[dict[str, object]] = [{"type": "text", "text": prompt}]
                 if image is not None:
-                    parts.append(image)
-                response = model.generate_content(
-                    parts,
-                    generation_config=genai.types.GenerationConfig(
-                        temperature=0.2,
-                        response_mime_type="application/json",
-                    ),
-                )
-                raw_output = (response.text or "").strip()
-                cleaned_output = (
-                    raw_output.removeprefix("```json").removesuffix("```").strip()
-                )
-                return json.loads(cleaned_output)
+                    content.append(
+                        {
+                            "type": "image_url",
+                            "image_url": self._image_to_data_url(image),
+                        }
+                    )
+                messages = [
+                    SystemMessage(content=system_instruction),
+                    HumanMessage(content=content),
+                ]
+                response = llm.invoke(messages)
+                raw_output = str(response.content or "").strip()
+                return self._parse_json_safely(raw_output)
             except Exception as exc:
                 last_error = exc
                 continue
 
         message = f"{last_error}"
-        # Provide a clearer actionable error for common auth failures.
         if "API_KEY_INVALID" in message or "API key not valid" in message:
             raise RuntimeError(
                 "Gemini rejected the API key (API_KEY_INVALID). "
@@ -123,21 +164,25 @@ class TruthLensAnalyzer:
             ) from last_error
 
         raise RuntimeError(
-            f"No supported Gemini model worked for generateContent. Last error: {last_error}"
+            f"No supported Gemini model worked for LangChain invoke. Last error: {last_error}"
         ) from last_error
 
     def _generate_plain_text(self, system_instruction: str, prompt: str) -> str:
         last_error = None
         for model_name in self.preferred_models:
             try:
-                model = genai.GenerativeModel(model_name=model_name)
-                response = model.generate_content(
-                    [system_instruction, prompt],
-                    generation_config=genai.types.GenerationConfig(
-                        temperature=0.35,
-                    ),
+                llm = ChatGoogleGenerativeAI(
+                    model=model_name,
+                    google_api_key=self.api_key,
+                    temperature=0.35,
                 )
-                text = (response.text or "").strip()
+                response = llm.invoke(
+                    [
+                        SystemMessage(content=system_instruction),
+                        HumanMessage(content=prompt),
+                    ]
+                )
+                text = str(response.content or "").strip()
                 if text:
                     return text
             except Exception as exc:
