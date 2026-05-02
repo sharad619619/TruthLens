@@ -317,12 +317,12 @@ with real-time source signals so users can decide faster and smarter.
         )
         cta1, cta2 = st.columns(2)
         with cta1:
-            if st.button("Go to Analyzer", type="primary", use_container_width=True):
+            if st.button("Go to Analyzer", type="primary", width="stretch"):
                 st.session_state.demo_mode = False
                 st.session_state.show_app = True
                 st.rerun()
         with cta2:
-            if st.button("Try Demo Workflow", use_container_width=True):
+            if st.button("Try Demo Workflow", width="stretch"):
                 st.session_state.sample_text = (
                     "Urgent message claims a major bank will collapse this week and asks people "
                     "to withdraw money immediately."
@@ -404,12 +404,12 @@ with real-time source signals so users can decide faster and smarter.
 
 with st.sidebar:
     st.subheader("Controls")
-    if st.button("Back to landing", use_container_width=True):
+    if st.button("Back to landing", width="stretch"):
         st.session_state.show_app = False
         st.rerun()
     if st.session_state.demo_mode:
         st.info("Demo mode is ON (static walkthrough).")
-        if st.button("Switch to Real Analyzer", use_container_width=True):
+        if st.button("Switch to Real Analyzer", width="stretch"):
             st.session_state.demo_mode = False
             st.rerun()
     else:
@@ -437,11 +437,11 @@ with st.sidebar:
 
     col_a, col_b = st.columns(2)
     with col_a:
-        if st.button("Clear history", use_container_width=True):
+        if st.button("Clear history", width="stretch"):
             st.session_state.history = []
             st.rerun()
     with col_b:
-        if st.button("Reset page", use_container_width=True):
+        if st.button("Reset page", width="stretch"):
             for k in ["sample_text"]:
                 st.session_state.pop(k, None)
             st.rerun()
@@ -540,7 +540,7 @@ def _render_result(result) -> None:
             data=json.dumps(payload, ensure_ascii=False, indent=2),
             file_name="truthlens_result.json",
             mime="application/json",
-            use_container_width=True,
+            width="stretch",
         )
     with actions_r:
         st.text_area(
@@ -563,7 +563,7 @@ with tabs[0]:
         label_visibility="collapsed",
     )
     use_sources = st.toggle("Use real-time sources", value=True, key="use_sources_text")
-    analyze_clicked = st.button("Analyze text", type="primary", use_container_width=True)
+    analyze_clicked = st.button("Analyze text", type="primary", width="stretch")
 
     if analyze_clicked:
         trimmed_text = input_text.strip()
@@ -629,11 +629,11 @@ with tabs[1]:
             image_obj = None
 
     if image_obj is not None:
-        st.image(image_obj, caption="Uploaded image", use_container_width=True)
+        st.image(image_obj, caption="Uploaded image", width="stretch")
 
     use_sources_img = st.toggle("Use real-time sources", value=True, key="use_sources_image")
     analyze_image_clicked = st.button(
-        "Analyze image", type="primary", use_container_width=True, disabled=image_obj is None
+        "Analyze image", type="primary", width="stretch", disabled=image_obj is None
     )
     if analyze_image_clicked and image_obj is not None:
         progress = st.progress(0, text="Preparing image…")
